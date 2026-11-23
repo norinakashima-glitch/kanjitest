@@ -182,8 +182,14 @@
     return {
       qid: q.id, key: k, word: q.word, reading: q.reading, type: TYPE_REVERSE,
       sentence: text, variant: v.name, choices: shuffle(choices, rng), hint: q.hint || '',
-      source: q.source || '', reason: reason, grade: Number(q.grade) || 9, quiet: !!q.quiet
+      source: q.source || '', reason: reason, grade: Number(q.grade) || 9, quiet: !!q.quiet, en: enOf([q])
     };
+  }
+
+  // 英語の意味（同じ語の行のどれかに入っていればそれを使う）
+  function enOf(qs) {
+    for (var i = 0; i < qs.length; i++) if (qs[i].en) return String(qs[i].en);
+    return '';
   }
 
   function makeItem(k, reason, groups, rng) {
@@ -206,7 +212,7 @@
       sentence: v.text, variant: bare ? '語だけ' : v.name, bare: bare,
       choices: shuffle(choices, rng), hint: q.hint || '',
       source: q.source || '', reason: reason, grade: Number(q.grade) || 9,
-      quiet: qs.some(function (x) { return !!x.quiet; })
+      quiet: qs.some(function (x) { return !!x.quiet; }), en: enOf(qs)
     };
   }
 

@@ -494,6 +494,7 @@
     stage.innerHTML =
       '<div class="card">' +
       '<p class="card-word"><ruby>' + esc(it.word) + '<rt>' + esc(it.reading) + '</rt></ruby></p>' +
+      (it.en ? '<p class="card-en" lang="en">' + esc(it.en) + '</p>' : '') +
       ps.map(function (p) {
         return '<p class="card-parts"><b>' + esc(p.kanji) + '</b><i>＝</i>' +
           p.parts.map(function (x) {

@@ -183,6 +183,7 @@ mark.target {
 .card { text-align: center; }
 .card-word { margin: 0; font-family: var(--f-kanji); font-weight: 600; font-size: clamp(2.6rem, 14vw, 3.6rem); line-height: 1.6; }
 .card-word rt { font-family: var(--f-ui); font-size: .32em; color: var(--ink-soft); }
+.card-en { margin: -4px 0 4px; font-family: var(--f-ui); font-size: .95rem; color: var(--ink-soft); letter-spacing: .02em; }
 .card-parts {
   display: flex; justify-content: center; align-items: flex-start; flex-wrap: wrap; gap: 2px 6px;
   margin: 2px 0 0; font-family: var(--f-kanji); font-size: clamp(1.5rem, 7vw, 1.9rem); line-height: 1.2;
