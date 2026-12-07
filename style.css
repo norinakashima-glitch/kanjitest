@@ -198,6 +198,13 @@ mark.target {
 }
 .card-sentence mark.target { font-size: 1.15em; }
 .card-sentence ruby rt { font-size: .45em; font-family: var(--f-ui); }
+/* 単漢字の問題：字を1つだけ大きく出す。答えたあとは読み・英語・その字を使った語 */
+.bare-word.single-kanji { font-size: clamp(5rem, 28vw, 7rem); line-height: 1.15; letter-spacing: 0; }
+.card-kanji { font-size: clamp(3.4rem, 18vw, 4.6rem); line-height: 1.2; }
+.card-read { margin: 0 0 2px; font-family: var(--f-ui); font-weight: 700; font-size: clamp(1.2rem, 5.5vw, 1.5rem); }
+.card-words { margin: 4px 0 0; font-family: var(--f-kanji); font-weight: 600; font-size: clamp(1.3rem, 6vw, 1.6rem); line-height: 1.9; }
+.card-words rt { font-family: var(--f-ui); font-size: .42em; color: var(--ink-soft); }
+.card-words i { font-style: normal; color: var(--ink-soft); padding: 0 .3em; }
 .hint-row { min-height: 52px; display: flex; align-items: center; margin: 6px 0 4px; }
 .hint {
   margin: 0;

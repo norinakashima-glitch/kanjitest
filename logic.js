@@ -31,6 +31,10 @@
   var BARE_REASONS = ['正解済み', '確認'];
   // 早押しの回：1問の時間の真ん中が1秒未満の回。記録は残すが、覚えた度合い（間隔反復・やりなおし・逆向きにできる語）には数えない。画面には何も出さない
   var FAST_GAME_MS = 1000;
+  // 単漢字（字を1つだけ見て、意味がわかる読みを選ぶ）。1回30問のうち最大15問
+  // 出すのは「宿題」の字（優先）と、その字を使った語を読みで正解したことがある字
+  var TYPE_KANJI = '漢字';
+  var MAX_KANJI = 15;
 
   function pad(n) { return (n < 10 ? '0' : '') + n; }
 
@@ -158,6 +162,22 @@
     return a;
   }
 
+  // 単漢字の問題は、その字を使った語の問題より前に出す（語を先に見ると、字だけでも前後から当てられるため）
+  function kanjiFirst(list) {
+    var a = list.slice();
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].type !== TYPE_KANJI) continue;
+      for (var j = 0; j < i; j++) {
+        if (a[j].type !== TYPE_KANJI && a[j].word.indexOf(a[i].word) >= 0) {
+          var it = a.splice(i, 1)[0];
+          a.splice(j, 0, it);
+          break;
+        }
+      }
+    }
+    return a;
+  }
+
   // 例文と「別の例文1〜5」から1つ選ぶ。新しい語はいつもの例文
   function pickVariant(q, reason, rng, allowTest) {
     // 読みの問題の復習・2週間後の確認・正解済みの語では、学校のテストに近い文（テスト文）があれば、2回に1回それを出す。
@@ -216,6 +236,78 @@
     };
   }
 
+  /* 単漢字の問題：字ごとの行（同じ字が2行あれば先の行） */
+  function kanjiQuestions(questions) {
+    var out = [], seen = {};
+    questions.forEach(function (q) {
+      if (q.type !== TYPE_KANJI || !q.word || !q.reading || !q.wrongs || q.wrongs.length < 3 || !q.wrongs.every(Boolean)) return;
+      if (kanjiOf(q.word).length !== 1 || seen[q.word]) return;
+      seen[q.word] = true;
+      out.push(q);
+    });
+    return out;
+  }
+
+  // その字を使った語（読みの問題）を3つまで。答えの読みが入っている語（育→育てる）→ 読みで正解したことがある語 → 短い語 の順
+  function wordsWith(c, ans, g, readOk) {
+    var ks = g.order.filter(function (k) { return g.groups[k][0].word !== c && g.groups[k][0].word.indexOf(c) >= 0; });
+    var base = String(ans).split('（')[0];
+    var score = function (k) {
+      var q = g.groups[k][0];
+      return (q.reading.indexOf(base) >= 0 ? 4 : 0) + (readOk[k] ? 2 : 0) - q.word.length * 0.1;
+    };
+    ks.sort(function (a, b) { return score(b) - score(a); });
+    return ks.slice(0, 3).map(function (k) { var q = g.groups[k][0]; return { word: q.word, reading: q.reading }; });
+  }
+
+  function makeKanjiItem(q, reason, rng, words) {
+    var choices = [{ text: q.reading, correct: true, type: '' }];
+    for (var i = 0; i < 3; i++) choices.push({ text: q.wrongs[i], correct: false, type: (q.wrongTypes && q.wrongTypes[i]) || '' });
+    return {
+      qid: q.id, key: itemKey(q.word, q.reading), word: q.word, reading: q.reading, type: TYPE_KANJI,
+      sentence: '', variant: '字だけ', bare: false, choices: shuffle(choices, rng), hint: q.hint || '',
+      source: q.source || '', reason: reason, grade: Number(q.grade) || 9, quiet: false, en: q.en ? String(q.en) : '',
+      words: words || []
+    };
+  }
+
+  /* 今日の単漢字（最大 MAX_KANJI 問）。今日まちがえた字 → 期限が来た字 → 2週間後の確認 → まだ出していない字（宿題の字が先） → 前に正解した字（古い順） */
+  function pickKanji(questions, log, today, rng, g, readOk) {
+    var kq = kanjiQuestions(questions);
+    if (!kq.length) return [];
+    // 字ごとに、その字を使った語を読みで正解したことがあるか
+    var okChar = {};
+    Object.keys(readOk).forEach(function (k) { kanjiOf(k.split('|')[0]).forEach(function (c) { okChar[c] = true; }); });
+    var st = buildState(log, TYPE_KANJI);
+    var retry = [], due = [], check = [], fresh = [], known = [];
+    kq.forEach(function (q, i) {
+      var k = itemKey(q.word, q.reading), s = st[k];
+      if (!s) {
+        if (q.source === '宿題' || okChar[q.word]) fresh.push({ q: q, i: i, prio: q.source === '宿題' ? 0 : 1 });
+        return;
+      }
+      if (s.status === 'learning' && s.last === today && !s.lastCorrect) retry.push(q);
+      else if (s.status === 'learning' && s.due <= today) due.push(q);
+      else if (s.status === 'check' && s.due <= today) check.push(q);
+      else if (!(s.status === 'learning' && !s.lastCorrect) && s.last !== today) known.push(q);   // 今日正解した字は、同じ日にはもう出さない
+    });
+    var key = function (q) { return itemKey(q.word, q.reading); };
+    due.sort(function (a, b) { return st[key(a)].due < st[key(b)].due ? -1 : st[key(a)].due > st[key(b)].due ? 1 : st[key(b)].wrong - st[key(a)].wrong; });
+    check.sort(function (a, b) { return st[key(a)].due < st[key(b)].due ? -1 : 1; });
+    fresh.sort(function (a, b) { return (a.prio - b.prio) || (a.i - b.i); });
+    known = shuffle(known, rng).sort(function (a, b) { return st[key(a)].last < st[key(b)].last ? -1 : st[key(a)].last > st[key(b)].last ? 1 : 0; });
+    var picks = [];
+    var add = function (list, reason) {
+      list.forEach(function (q) { if (picks.length < MAX_KANJI) picks.push({ q: q, reason: reason }); });
+    };
+    add(retry, 'やりなおし');
+    add(due, '復習');
+    add(check, '確認');
+    add(fresh.map(function (f) { return f.q; }), '新規');
+    add(known, '正解済み');
+    return picks.map(function (p) { return makeKanjiItem(p.q, p.reason, rng, wordsWith(p.q.word, p.q.reading, g, readOk)); });
+  }
+
   /* 今日の30問を作る */
   function buildSession(questions, log, today, rng) {
     rng = rng || Math.random;
@@ -267,12 +359,16 @@
         readOk[itemKey(r.word, r.reading)] = true;
       }
     });
+    // 単漢字を先に決めて、のこりを語の問題にする（語の問題の配分は、のこりの問題数に合わせて小さくする）
+    var kanjiItems = pickKanji(questions, log, today, rng, g, readOk);
+    var SIZE = SESSION_SIZE - kanjiItems.length;
+    var scale = function (n) { return Math.round(n * SIZE / SESSION_SIZE); };
     var revCand = g.order.filter(function (k) {
       return readOk[k] && g.groups[k].some(function (q) { return q.rwrongs && q.rwrongs.length >= 3 && q.rwrongs.every(Boolean); });
     });
-    var nRev = Math.min(MAX_REVERSE, revCand.length);
+    var nRev = Math.min(scale(MAX_REVERSE), revCand.length);
 
-    var N = SESSION_SIZE - nRev;
+    var N = SIZE - nRev;
     due = retry.concat(due);
     // 「静か」の語は1回に MAX_QUIET 問まで。こえた分は次の回にまわす
     var isQuiet = function (k) { return g.groups[k].some(function (q) { return !!q.quiet; }); };
@@ -288,8 +384,8 @@
       }
       return out;
     };
-    var rev = take(due, MAX_REVIEW);
-    var kn = take(known, KNOWN);
+    var rev = take(due, scale(MAX_REVIEW));
+    var kn = take(known, scale(KNOWN));
     var nw = take(fresh, Math.max(0, N - rev.length - kn.length));
     // 新しい語が足りないときは、正解済みの残り → 復習の残り の順で埋める
     // （苦手な語の復習は MAX_REVIEW 問までにして、正解できる語を多くする。苦手な語ばかりの回にしない）
@@ -339,7 +435,7 @@
       var extra = fresh.concat(due, known).filter(function (k) {
         return !used[k] && !taken[k] && rPick.indexOf(k) < 0;
       });
-      while (items.length < SESSION_SIZE && extra.length) {
+      while (items.length < SIZE && extra.length) {
         var k2 = extra.shift();
         if (taken[k2]) continue;
         if (isQuiet(k2)) { if (quietLeft <= 0) continue; quietLeft--; }
@@ -347,6 +443,7 @@
         items.push(makeItem(k2, st[k2] ? '正解済み' : '新規', g.groups, rng));
       }
     }
+    items = items.concat(kanjiItems);
     // 1問目は、できるだけ前に正解した語にする（はじめに1つ決まると取りかかりやすい）
     // 正解済みの語がないとき（はじめの日など）は、いちばん学年の低い語にする
     var first = null;
@@ -361,7 +458,7 @@
       if (low < 0) low = 0;
       first = items.splice(low, 1)[0];
     }
-    items = spreadOut(shuffle(items, rng));
+    items = kanjiFirst(spreadOut(shuffle(items, rng)));
     if (first) items.unshift(first);
     return items;
   }
@@ -503,7 +600,7 @@
   return {
     partsOf: partsOf,
     INTERVALS: INTERVALS, CHECK_DAYS: CHECK_DAYS, SESSION_SIZE: SESSION_SIZE,
-    TYPE_READING: TYPE_READING, TYPE_REVERSE: TYPE_REVERSE, MAX_REVERSE: MAX_REVERSE, MAX_QUIET: MAX_QUIET, BARE_REASONS: BARE_REASONS,
+    TYPE_READING: TYPE_READING, TYPE_REVERSE: TYPE_REVERSE, TYPE_KANJI: TYPE_KANJI, MAX_KANJI: MAX_KANJI, MAX_REVERSE: MAX_REVERSE, MAX_QUIET: MAX_QUIET, BARE_REASONS: BARE_REASONS,
     MAX_REVIEW: MAX_REVIEW, KNOWN: KNOWN, MAX_GAMES: MAX_GAMES, gamesOn: gamesOn,
     FAST_GAME_MS: FAST_GAME_MS, fastSessions: fastSessions, countedLog: countedLog, progress: progress,
     localDate: localDate, addDays: addDays, itemKey: itemKey, kanjiOf: kanjiOf,

@@ -358,7 +358,9 @@
       '</div>' +
       (it.source === '日記' ? '<p class="badge">きみの日記から</p>' : '') +
       (it.type === L.TYPE_REVERSE ? '<p class="ask">かんじで かくと どれ？</p>' : '') +
-      (it.bare
+      (it.type === L.TYPE_KANJI
+        ? '<div class="qstage"><p class="ask">' + (it.reading.indexOf('（') >= 0 ? 'この 字の よみは？' : 'この 字の いみは？') + '</p><p class="bare-word single-kanji">' + esc(it.word) + '</p></div>'
+        : it.bare
         ? '<div class="qstage"><p class="ask">なんて よむ？</p><p class="bare-word">' + esc(it.word) + '</p></div>'
         : '<div class="qstage"><p class="sentence">' + L.sentenceHtml(it.sentence, it.type === L.TYPE_REVERSE ? it.reading : it.word) + '</p></div>') +
       '<div class="hint-row">' + (it.hint ? '<button class="text-btn" data-act="hint">ヒントを みる</button>' : '') + '</div>' +
@@ -420,7 +422,7 @@
       reason: it.reason,
       source: it.source || '',
       variant: it.variant || '例文',
-      slen: it.bare ? 0 : L.sentenceLength(it.sentence),   // 語だけで出したときは 0（集計の長い・短い例文に数えない）
+      slen: (it.bare || it.type === L.TYPE_KANJI) ? 0 : L.sentenceLength(it.sentence),   // 語だけで出したときは 0（集計の長い・短い例文に数えない）
       pos: i + 1,               // 押したボタンの位置（上から 1〜4）
       blocked: blockedTaps      // 早すぎて受け付けなかったタップの数
     };
@@ -493,8 +495,13 @@
     if (it.bare) app.querySelector('.quiz').classList.add('card-long');   // 文も出すので、かけ声を少し下に出す
     stage.innerHTML =
       '<div class="card">' +
-      '<p class="card-word"><ruby>' + esc(it.word) + '<rt>' + esc(it.reading) + '</rt></ruby></p>' +
+      (it.type === L.TYPE_KANJI
+        ? '<p class="card-word card-kanji">' + esc(it.word) + '</p><p class="card-read">' + esc(it.reading) + '</p>'
+        : '<p class="card-word"><ruby>' + esc(it.word) + '<rt>' + esc(it.reading) + '</rt></ruby></p>') +
       (it.en ? '<p class="card-en" lang="en">' + esc(it.en) + '</p>' : '') +
+      (it.words && it.words.length ? '<p class="card-words">' + it.words.map(function (w) {
+        return '<ruby>' + esc(w.word) + '<rt>' + esc(w.reading) + '</rt></ruby>';
+      }).join('<i>・</i>') + '</p>' : '') +
       ps.map(function (p) {
         return '<p class="card-parts"><b>' + esc(p.kanji) + '</b><i>＝</i>' +
           p.parts.map(function (x) {
