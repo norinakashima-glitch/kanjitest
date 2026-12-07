@@ -358,6 +358,8 @@
       '</div>' +
       (it.source === '日記' ? '<p class="badge">きみの日記から</p>' : '') +
       (it.type === L.TYPE_REVERSE ? '<p class="ask">かんじで かくと どれ？</p>' : '') +
+      (it.type === L.TYPE_FILL ? '<p class="ask">［　］に はいる ことばは？</p>' : '') +
+      (it.again ? '<p class="badge again-badge">もういっかい</p>' : '') +
       (it.type === L.TYPE_KANJI
         ? '<div class="qstage"><p class="ask">' + (it.reading.indexOf('（') >= 0 ? 'この 字の よみは？' : 'この 字の いみは？') + '</p><p class="bare-word single-kanji">' + esc(it.word) + '</p></div>'
         : it.bare
@@ -366,7 +368,7 @@
       '<div class="hint-row">' + (it.hint ? '<button class="text-btn" data-act="hint">ヒントを みる</button>' : '') + '</div>' +
       '<div class="choices">' +
       it.choices.map(function (c, i) {
-        return '<button class="chunky choice' + (it.type === L.TYPE_REVERSE ? ' kanji-choice' : '') + '" data-i="' + i + '">' + esc(c.text) + '</button>';
+        return '<button class="chunky choice' + (it.type === L.TYPE_REVERSE || it.type === L.TYPE_FILL ? ' kanji-choice' : '') + '" data-i="' + i + '">' + esc(c.text) + '</button>';
       }).join('') +
       '</div>' +
       '<p class="praise" aria-live="polite"></p>' +
@@ -422,7 +424,7 @@
       reason: it.reason,
       source: it.source || '',
       variant: it.variant || '例文',
-      slen: (it.bare || it.type === L.TYPE_KANJI) ? 0 : L.sentenceLength(it.sentence),   // 語だけで出したときは 0（集計の長い・短い例文に数えない）
+      slen: (it.bare || it.type === L.TYPE_KANJI) ? 0 : L.sentenceLength(it.type === L.TYPE_FILL ? it.full : it.sentence),   // 語だけで出したときは 0（集計の長い・短い例文に数えない）
       pos: i + 1,               // 押したボタンの位置（上から 1〜4）
       blocked: blockedTaps      // 早すぎて受け付けなかったタップの数
     };
@@ -460,29 +462,84 @@
       setTimeout(next, CARD_MS);
     } else {
       S.play('wrong');
-      // 正しい読みを声で聞かせる（「おと」がオンで、日本語の声がある端末だけ）
+      queueAgain(it);
+      if (!session.demo) save(KEYS.session, session);
+      // 正しい答えと説明を、選択肢の上に出す。そのあと、ならびをかえた選択肢から、もういちど正しいものを選んで次へすすむ
+      // （「つぎへ」をすぐ押して、説明を読まずに進んでしまうため。待たせるのではなく、説明を見て自分で選びなおす）
       var canSay = V && V.ready() && S.enabled();
-      var after = app.querySelector('.after');
-      after.innerHTML =
-        '<div class="feedback" role="status">' +
+      var fb = document.createElement('div');
+      fb.className = 'feedback';
+      fb.setAttribute('role', 'status');
+      fb.innerHTML =
         (it.type === L.TYPE_REVERSE
           ? '<p class="answer">「' + esc(it.reading) + '」は <strong class="kanji-answer">' + esc(it.word) + '</strong></p>'
+          : it.type === L.TYPE_FILL
+          ? '<p class="answer">こたえは <strong class="kanji-answer">' + esc(it.word) + '</strong>（' + esc(it.reading) + '）</p>'
           : '<p class="answer">' + esc(it.word) + ' は「<strong>' + esc(it.reading) + '</strong>」</p>') +
         (canSay ? '<button class="text-btn listen" type="button">🔈 もういちど きく</button>' : '') +
-        '<p class="again">また でてくるね。</p>' +
         (it.hint && !hintUsed ? '<p class="meaning">💡 ' + esc(it.hint) + '</p>' : '') +
-        '</div>' +
-        '<button class="chunky go next">つぎへ</button>';
+        '<p class="again">もういちど えらんで みよう。</p>';
+      var box = app.querySelector('.choices');
+      box.parentNode.insertBefore(fb, box);
       if (canSay) {
-        setTimeout(function () { V.say(it.reading); }, 300);   // まちがいの音と重ならないように少し待つ
-        after.querySelector('.listen').addEventListener('click', function () { V.say(it.reading, { rate: 0.7 }); });
+        var sayText = it.type === L.TYPE_REVERSE || it.type === L.TYPE_FILL ? it.reading : it.reading.split('（')[0];
+        setTimeout(function () { V.say(sayText); }, 300);   // まちがいの音と重ならないように少し待つ
+        fb.querySelector('.listen').addEventListener('click', function () { V.say(sayText, { rate: 0.7 }); });
       }
-      var nb = after.querySelector('.next');
-      var nextReady = holdTaps(after);
-      nb.addEventListener('click', function () { if (nextReady()) next(); });
-      nb.focus({ preventScroll: true });
-      after.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      setTimeout(function () { if (screen === 'quiz') retryChoices(it, ch.text); }, 900);
+      fb.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
+  }
+
+  // まちがえたあとの、もういちど：ならびをかえた選択肢（まちがえた選択肢は押せない）。正しいものを選んだら次へ。ここでの答えは記録しない
+  var RETRY_WAIT_MS = 1000;
+  function retryChoices(it, wrongText) {
+    var box = app.querySelector('.choices');
+    if (!box) return;
+    var order = it.choices.slice().sort(function () { return Math.random() - 0.5; });
+    box.innerHTML = order.map(function (c, i) {
+      var off = c.text === wrongText;
+      return '<button class="chunky choice' + (it.type === L.TYPE_REVERSE || it.type === L.TYPE_FILL ? ' kanji-choice' : '') +
+        (off ? ' is-dim' : '') + '" data-i="' + i + '"' + (off ? ' disabled' : '') + '>' + esc(c.text) + '</button>';
+    }).join('');
+    var until = performance.now() + RETRY_WAIT_MS;
+    box.classList.add('is-wait');
+    setTimeout(function () { box.classList.remove('is-wait'); }, RETRY_WAIT_MS);
+    var done = false;
+    box.querySelectorAll('.choice').forEach(function (b) {
+      b.addEventListener('click', function () {
+        if (done || b.disabled || performance.now() < until) return;
+        var c = order[Number(b.getAttribute('data-i'))];
+        if (c.correct) {
+          done = true;
+          b.classList.add('is-correct');
+          box.querySelectorAll('.choice').forEach(function (x) { x.disabled = true; });
+          app.querySelector('.praise').textContent = 'そう！ ' + it.word + (it.type === L.TYPE_KANJI || it.type === L.TYPE_FILL ? '' : ' は「' + it.reading + '」');
+          S.play('soft');
+          setTimeout(next, 1100);
+        } else {
+          b.classList.add('is-picked');
+          b.disabled = true;
+          S.play('wrong');
+        }
+      });
+    });
+  }
+
+  // まちがえた問題を、同じ回の3〜5問あとにもう一度出す（30問のまま。いちばん後ろの問題をひとつぬく）
+  function queueAgain(it) {
+    var items = session.items;
+    var pos = L.againPos(items, session.idx, it);
+    if (pos < 0) return;
+    var copy = JSON.parse(JSON.stringify(it));
+    copy.again = true;
+    copy.reason = 'もういちど';
+    copy.choices = copy.choices.sort(function () { return Math.random() - 0.5; });
+    items.splice(pos, 0, copy);
+    for (var k = items.length - 1; k > pos; k--) {
+      if (!items[k].again) { items.splice(k, 1); return; }
+    }
+    items.splice(pos, 1);   // ぬける問題がないときは入れない
   }
 
   // 答えたあと、問題の文のところに、語を大きく出す（パーツも）。語だけで出した問題は、ここで文も見せる
@@ -492,7 +549,7 @@
     if (!stage) return;
     var ps = L.partsOf(it.word, window.KANJI_PARTS, window.KANJI_G12);
     stage.style.minHeight = stage.offsetHeight + 'px';   // 選択肢の場所がずれないように
-    if (it.bare) app.querySelector('.quiz').classList.add('card-long');   // 文も出すので、かけ声を少し下に出す
+    if (it.bare || it.type === L.TYPE_FILL) app.querySelector('.quiz').classList.add('card-long');   // 文も出すので、かけ声を少し下に出す
     stage.innerHTML =
       '<div class="card">' +
       (it.type === L.TYPE_KANJI
@@ -509,6 +566,7 @@
           }).join('<i>＋</i>') + '</p>';
       }).join('') +
       (it.bare ? '<p class="card-sentence">' + L.sentenceHtml(it.sentence, it.word) + '</p>' : '') +
+      (it.type === L.TYPE_FILL ? '<p class="card-sentence">' + L.sentenceHtml(it.full, it.word) + '</p>' : '') +
       '</div>';
   }
 

@@ -198,6 +198,9 @@ mark.target {
 }
 .card-sentence mark.target { font-size: 1.15em; }
 .card-sentence ruby rt { font-size: .45em; font-family: var(--f-ui); }
+/* まちがえたあとの説明（選択肢の上）と、もういっかいの問題 */
+.quiz > .feedback { margin: 8px 0 10px; }
+.again-badge { background: var(--marker); }
 /* 単漢字の問題：字を1つだけ大きく出す。答えたあとは読み・英語・その字を使った語 */
 .bare-word.single-kanji { font-size: clamp(5rem, 28vw, 7rem); line-height: 1.15; letter-spacing: 0; }
 .card-kanji { font-size: clamp(3.4rem, 18vw, 4.6rem); line-height: 1.2; }
