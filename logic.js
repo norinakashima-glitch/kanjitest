@@ -35,6 +35,8 @@
   // 単漢字：字を1つだけ見て、意味がわかる読みを選ぶ。出すのは「宿題」の字（優先）と、その字を使った語を読みで正解したことがある字
   var TYPE_KANJI = '漢字';
   var MAX_KANJI = 12;
+  // 宿題の字（出典「宿題」）は、ちがう日に3回正解するまで、毎回の単漢字のうち最大8問に入れる
+  var FOCUS_DAYS = 3, MAX_FOCUS = 8;
   // 文に合う語：例文の語を空らんにして、同じ字を使う語の中から入る語を選ぶ。読みで正解したことがある語だけ
   var TYPE_FILL = '文';
   var MAX_FILL = 12;
@@ -298,6 +300,25 @@
     var okChar = {};
     Object.keys(readOk).forEach(function (k) { kanjiOf(k.split('|')[0]).forEach(function (c) { okChar[c] = true; }); });
     var st = buildState(log, TYPE_KANJI);
+    // 字ごとの、正解した日の数と、今日正解したか
+    var okDays = {}, okToday = {};
+    log.forEach(function (r) {
+      if (r.type !== TYPE_KANJI || !r.correct) return;
+      var k = itemKey(r.word, r.reading);
+      (okDays[k] = okDays[k] || {})[r.date] = true;
+      if (r.date === today) okToday[k] = true;
+    });
+    var nDays = function (k) { return okDays[k] ? Object.keys(okDays[k]).length : 0; };
+    var focus = [];
+    kq.forEach(function (q, i) {
+      var k = itemKey(q.word, q.reading);
+      if (q.source === '宿題' && nDays(k) < FOCUS_DAYS) focus.push({ q: q, i: i });
+    });
+    focus = shuffle(focus, rng).sort(function (a, b) {
+      var ka = itemKey(a.q.word, a.q.reading), kb = itemKey(b.q.word, b.q.reading);
+      var la = st[ka] ? st[ka].last : '', lb = st[kb] ? st[kb].last : '';
+      return ((okToday[ka] ? 1 : 0) - (okToday[kb] ? 1 : 0)) || (la < lb ? -1 : la > lb ? 1 : 0) || (nDays(ka) - nDays(kb));
+    });
     var retry = [], due = [], check = [], fresh = [], known = [];
     kq.forEach(function (q, i) {
       var k = itemKey(q.word, q.reading), s = st[k];
@@ -316,10 +337,18 @@
     fresh.sort(function (a, b) { return (a.prio - b.prio) || (a.i - b.i); });
     known = shuffle(known, rng).sort(function (a, b) { return st[key(a)].last < st[key(b)].last ? -1 : st[key(a)].last > st[key(b)].last ? 1 : 0; });
     var picks = [];
-    var add = function (list, reason) {
-      list.forEach(function (q) { if (picks.length < MAX_KANJI) picks.push({ q: q, reason: reason }); });
+    var add = function (list, reason, cap) {
+      list.forEach(function (q) {
+        if (picks.length >= (cap || MAX_KANJI) || picks.some(function (p) { return p.q === q; })) return;
+        picks.push({ q: q, reason: reason });
+      });
     };
     add(retry, 'やりなおし');
+    var nf = 0;
+    focus.forEach(function (f) {
+      if (nf >= MAX_FOCUS || picks.length >= MAX_KANJI || picks.some(function (p) { return p.q === f.q; })) return;
+      picks.push({ q: f.q, reason: '宿題' }); nf++;
+    });
     add(due, '復習');
     add(check, '確認');
     add(fresh.map(function (f) { return f.q; }), '新規');
