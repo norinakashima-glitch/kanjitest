@@ -362,13 +362,15 @@
       (it.again ? '<p class="badge again-badge">もういっかい</p>' : '') +
       (it.type === L.TYPE_KANJI
         ? '<div class="qstage"><p class="ask">' + (it.reading.indexOf('（') >= 0 ? 'この 字の よみは？' : 'この 字の いみは？') + '</p><p class="bare-word single-kanji">' + esc(it.word) + '</p></div>'
+        : it.type === L.TYPE_MEANING
+        ? '<div class="qstage"><p class="ask">この ことばの いみは？</p><p class="bare-word">' + esc(it.word) + '</p></div>'
         : it.bare
         ? '<div class="qstage"><p class="ask">なんて よむ？</p><p class="bare-word">' + esc(it.word) + '</p></div>'
         : '<div class="qstage"><p class="sentence">' + L.sentenceHtml(it.sentence, it.type === L.TYPE_REVERSE ? it.reading : it.word) + '</p></div>') +
       '<div class="hint-row">' + (it.hint ? '<button class="text-btn" data-act="hint">ヒントを みる</button>' : '') + '</div>' +
       '<div class="choices">' +
       it.choices.map(function (c, i) {
-        return '<button class="chunky choice' + (it.type === L.TYPE_REVERSE || it.type === L.TYPE_FILL ? ' kanji-choice' : '') + '" data-i="' + i + '">' + esc(c.text) + '</button>';
+        return '<button class="chunky choice' + choiceClass(it) + '" data-i="' + i + '">' + esc(c.text) + '</button>';
       }).join('') +
       '</div>' +
       '<p class="praise" aria-live="polite"></p>' +
@@ -424,7 +426,7 @@
       reason: it.reason,
       source: it.source || '',
       variant: it.variant || '例文',
-      slen: (it.bare || it.type === L.TYPE_KANJI) ? 0 : L.sentenceLength(it.type === L.TYPE_FILL ? it.full : it.sentence),   // 語だけで出したときは 0（集計の長い・短い例文に数えない）
+      slen: (it.bare || it.type === L.TYPE_KANJI || it.type === L.TYPE_MEANING) ? 0 : L.sentenceLength(it.type === L.TYPE_FILL ? it.full : it.sentence),   // 語だけで出したときは 0（集計の長い・短い例文に数えない）
       pos: i + 1,               // 押したボタンの位置（上から 1〜4）
       blocked: blockedTaps      // 早すぎて受け付けなかったタップの数
     };
@@ -475,6 +477,8 @@
           ? '<p class="answer">「' + esc(it.reading) + '」は <strong class="kanji-answer">' + esc(it.word) + '</strong></p>'
           : it.type === L.TYPE_FILL
           ? '<p class="answer">こたえは <strong class="kanji-answer">' + esc(it.word) + '</strong>（' + esc(it.reading) + '）</p>'
+          : it.type === L.TYPE_MEANING
+          ? '<p class="answer">' + esc(it.word) + '（' + esc(it.reading) + '）は「<strong class="meaning-answer">' + esc(it.meaning) + '</strong>」</p>'
           : '<p class="answer">' + esc(it.word) + ' は「<strong>' + esc(it.reading) + '</strong>」</p>') +
         (canSay ? '<button class="text-btn listen" type="button">🔈 もういちど きく</button>' : '') +
         (it.hint && !hintUsed ? '<p class="meaning">💡 ' + esc(it.hint) + '</p>' : '') +
@@ -482,13 +486,20 @@
       var box = app.querySelector('.choices');
       box.parentNode.insertBefore(fb, box);
       if (canSay) {
-        var sayText = it.type === L.TYPE_REVERSE || it.type === L.TYPE_FILL ? it.reading : it.reading.split('（')[0];
+        var sayText = it.type === L.TYPE_REVERSE || it.type === L.TYPE_FILL || it.type === L.TYPE_MEANING ? it.reading : it.reading.split('（')[0];
         setTimeout(function () { V.say(sayText); }, 300);   // まちがいの音と重ならないように少し待つ
         fb.querySelector('.listen').addEventListener('click', function () { V.say(sayText, { rate: 0.7 }); });
       }
       setTimeout(function () { if (screen === 'quiz') retryChoices(it, ch.text); }, 900);
       fb.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
+  }
+
+  // 選択肢のボタンの見た目：漢字の語は大きく、意味の文は小さく左よせ
+  function choiceClass(it) {
+    if (it.type === L.TYPE_REVERSE || it.type === L.TYPE_FILL) return ' kanji-choice';
+    if (it.type === L.TYPE_MEANING) return ' meaning-choice';
+    return '';
   }
 
   // まちがえたあとの、もういちど：ならびをかえた選択肢（まちがえた選択肢は押せない）。正しいものを選んだら次へ。ここでの答えは記録しない
@@ -499,7 +510,7 @@
     var order = it.choices.slice().sort(function () { return Math.random() - 0.5; });
     box.innerHTML = order.map(function (c, i) {
       var off = c.text === wrongText;
-      return '<button class="chunky choice' + (it.type === L.TYPE_REVERSE || it.type === L.TYPE_FILL ? ' kanji-choice' : '') +
+      return '<button class="chunky choice' + choiceClass(it) +
         (off ? ' is-dim' : '') + '" data-i="' + i + '"' + (off ? ' disabled' : '') + '>' + esc(c.text) + '</button>';
     }).join('');
     var until = performance.now() + RETRY_WAIT_MS;
@@ -514,7 +525,7 @@
           done = true;
           b.classList.add('is-correct');
           box.querySelectorAll('.choice').forEach(function (x) { x.disabled = true; });
-          app.querySelector('.praise').textContent = 'そう！ ' + it.word + (it.type === L.TYPE_KANJI || it.type === L.TYPE_FILL ? '' : ' は「' + it.reading + '」');
+          app.querySelector('.praise').textContent = 'そう！ ' + it.word + (it.type === L.TYPE_KANJI || it.type === L.TYPE_FILL || it.type === L.TYPE_MEANING ? '' : ' は「' + it.reading + '」');
           S.play('soft');
           setTimeout(next, 1100);
         } else {
@@ -549,12 +560,13 @@
     if (!stage) return;
     var ps = L.partsOf(it.word, window.KANJI_PARTS, window.KANJI_G12);
     stage.style.minHeight = stage.offsetHeight + 'px';   // 選択肢の場所がずれないように
-    if (it.bare || it.type === L.TYPE_FILL) app.querySelector('.quiz').classList.add('card-long');   // 文も出すので、かけ声を少し下に出す
+    if (it.bare || it.type === L.TYPE_FILL || it.type === L.TYPE_MEANING) app.querySelector('.quiz').classList.add('card-long');   // 文も出すので、かけ声を少し下に出す
     stage.innerHTML =
       '<div class="card">' +
       (it.type === L.TYPE_KANJI
         ? '<p class="card-word card-kanji">' + esc(it.word) + '</p><p class="card-read">' + esc(it.reading) + '</p>'
         : '<p class="card-word"><ruby>' + esc(it.word) + '<rt>' + esc(it.reading) + '</rt></ruby></p>') +
+      (it.type === L.TYPE_MEANING ? '<p class="card-meaning">' + esc(it.meaning) + '</p>' : '') +
       (it.en ? '<p class="card-en" lang="en">' + esc(it.en) + '</p>' : '') +
       (it.words && it.words.length ? '<p class="card-words">' + it.words.map(function (w) {
         return '<ruby>' + esc(w.word) + '<rt>' + esc(w.reading) + '</rt></ruby>';
@@ -566,7 +578,7 @@
           }).join('<i>＋</i>') + '</p>';
       }).join('') +
       (it.bare ? '<p class="card-sentence">' + L.sentenceHtml(it.sentence, it.word) + '</p>' : '') +
-      (it.type === L.TYPE_FILL ? '<p class="card-sentence">' + L.sentenceHtml(it.full, it.word) + '</p>' : '') +
+      ((it.type === L.TYPE_FILL || it.type === L.TYPE_MEANING) && it.full ? '<p class="card-sentence">' + L.sentenceHtml(it.full, it.word) + '</p>' : '') +
       '</div>';
   }
 

@@ -201,6 +201,10 @@ mark.target {
 /* まちがえたあとの説明（選択肢の上）と、もういっかいの問題 */
 .quiz > .feedback { margin: 8px 0 10px; }
 .again-badge { background: var(--marker); }
+/* 熟語の意味：選択肢は意味の文なので、小さめの字で左よせ、2行まで */
+.choice.meaning-choice { font-size: clamp(1rem, 4.4vw, 1.15rem); line-height: 1.45; text-align: left; padding: 12px 16px; min-height: 64px; font-weight: 700; }
+.feedback .answer .meaning-answer { font-size: 1.05em; }
+.card-meaning { margin: 2px 0 0; font-family: var(--f-ui); font-weight: 700; font-size: clamp(1.05rem, 4.8vw, 1.25rem); line-height: 1.5; }
 /* 単漢字の問題：字を1つだけ大きく出す。答えたあとは読み・英語・その字を使った語 */
 .bare-word.single-kanji { font-size: clamp(5rem, 28vw, 7rem); line-height: 1.15; letter-spacing: 0; }
 .card-kanji { font-size: clamp(3.4rem, 18vw, 4.6rem); line-height: 1.2; }

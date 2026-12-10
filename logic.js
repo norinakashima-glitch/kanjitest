@@ -39,7 +39,10 @@
   var FOCUS_DAYS = 3, MAX_FOCUS = 8;
   // 文に合う語：例文の語を空らんにして、同じ字を使う語の中から入る語を選ぶ。読みで正解したことがある語だけ
   var TYPE_FILL = '文';
-  var MAX_FILL = 12;
+  var MAX_FILL = 6;
+  // 熟語の意味：語を見て、意味（問題タブのヒントの文）を4つから選ぶ。読みで正解したことがある語だけ。文に合う語の前の段階
+  var TYPE_MEANING = '意味';
+  var MAX_MEANING = 6;
   var BLANK = '［　　］';
 
   function pad(n) { return (n < 10 ? '0' : '') + n; }
@@ -403,14 +406,65 @@
     return out;
   }
 
+  // 語のグループの意味（ヒントの文。最初にあるもの）
+  function meaningOf(qs) {
+    for (var i = 0; i < qs.length; i++) if (qs[i].hint && String(qs[i].hint).trim()) return String(qs[i].hint).trim();
+    return '';
+  }
+
+  /* 熟語の意味の1問 */
+  function makeMeaningItem(k, reason, g, rng, wrongs) {
+    var qs = g.groups[k];
+    var q = qs[Math.floor(rng() * qs.length)];
+    var m = meaningOf(qs);
+    var v = pickVariant(q, reason === '新規' ? '' : reason, rng, true);
+    var text = String(v.text);
+    var full = text.indexOf('［' + q.word + '］') >= 0 ? text : text.replace(q.word, '［' + q.word + '］');
+    var choices = [{ text: m, correct: true, type: '' }].concat(wrongs.map(function (w) { return { text: w, correct: false, type: '' }; }));
+    return {
+      qid: q.id, key: k, word: q.word, reading: q.reading, type: TYPE_MEANING,
+      sentence: '', full: full.indexOf('［' + q.word + '］') >= 0 ? full : '', meaning: m, variant: '語だけ', bare: false,
+      choices: shuffle(choices, rng), hint: '', source: q.source || '', reason: reason,
+      grade: Number(q.grade) || 9, quiet: false, en: enOf(qs)
+    };
+  }
+
+  // 熟語の意味の誤答：ほかの語の意味。同じ字を使う語（放送局なら薬局）の意味を先に使う。どちらかがもう一方をふくむ語（体育と体育館）は使わない
+  function meaningWrongs(k, g, rng) {
+    var w = g.groups[k][0].word, m = meaningOf(g.groups[k]), cs = kanjiOf(w);
+    if (!m) return null;
+    var ok = function (k2) {
+      var q = g.groups[k2][0], m2 = meaningOf(g.groups[k2]);
+      return k2 !== k && m2 && m2 !== m && q.word !== w && q.word.indexOf(w) < 0 && w.indexOf(q.word) < 0 &&
+        !g.groups[k2].some(function (x) { return !!x.quiet; });
+    };
+    var same = shuffle(g.order.filter(function (k2) {
+      return ok(k2) && kanjiOf(g.groups[k2][0].word).some(function (c) { return cs.indexOf(c) >= 0; });
+    }), rng);
+    var out = [], seen = {};
+    seen[m] = true;
+    same.forEach(function (k2) { var t = meaningOf(g.groups[k2]); if (out.length < 3 && !seen[t]) { seen[t] = true; out.push(t); } });
+    var shared = out.length;
+    if (out.length < 3) {
+      shuffle(g.order.filter(ok), rng).forEach(function (k2) { var t = meaningOf(g.groups[k2]); if (out.length < 3 && !seen[t]) { seen[t] = true; out.push(t); } });
+    }
+    if (out.length !== 3) return null;
+    out.shared = shared;
+    return out;
+  }
+
   /* 今日の「文に合う語」（最大 MAX_FILL 問）。今日まちがえた語 → 期限が来た語 → 2週間後の確認 → まだ出していない語（今日の単漢字や宿題の字を使う語が先） → 前に正解した語（古い順） */
-  function pickFill(log, today, rng, g, readOk, kanjiItems, max) {
-    var st = buildState(log, TYPE_FILL);
+  function pickFill(log, today, rng, g, readOk, kanjiItems, max, kind, exclude) {
+    kind = kind || TYPE_FILL;
+    exclude = exclude || {};
+    var wrongsFn = kind === TYPE_MEANING ? meaningWrongs : fillWrongs;
+    var makeFn = kind === TYPE_MEANING ? makeMeaningItem : makeFillItem;
+    var st = buildState(log, kind);
     var focus = {};
     kanjiItems.forEach(function (it) { focus[it.word] = true; });
     var retry = [], due = [], check = [], fresh = [], known = [];
     g.order.forEach(function (k, i) {
-      if (!readOk[k] || g.groups[k].some(function (x) { return !!x.quiet; }) || !kanjiOf(g.groups[k][0].word).length) return;
+      if (exclude[k] || !readOk[k] || g.groups[k].some(function (x) { return !!x.quiet; }) || !kanjiOf(g.groups[k][0].word).length) return;
       var s = st[k];
       if (!s) { fresh.push({ k: k, i: i, f: kanjiOf(g.groups[k][0].word).some(function (c) { return focus[c]; }) ? 0 : 1 }); return; }
       if (s.status === 'learning' && s.last === today && !s.lastCorrect) retry.push(k);
@@ -426,9 +480,9 @@
     var add = function (list, reason, needShared) {
       list.forEach(function (k) {
         if (out.length >= max || out.some(function (x) { return x.key === k; })) return;
-        var wr = fillWrongs(k, g, rng);
+        var wr = wrongsFn(k, g, rng);
         if (!wr || (needShared && !wr.shared)) return;
-        var it = makeFillItem(k, reason, g, rng, wr);
+        var it = makeFn(k, reason, g, rng, wr);
         if (it) out.push(it);
       });
     };
@@ -495,7 +549,12 @@
     });
     // 単漢字を先に決めて、のこりを語の問題にする（語の問題の配分は、のこりの問題数に合わせて小さくする）
     var kanjiItems = pickKanji(questions, log, today, rng, g, readOk);
-    var fillItems = pickFill(log, today, rng, g, readOk, kanjiItems, MAX_FILL);
+    // 熟語の意味 → 文に合う語（同じ語は同じ回に1つの種類だけ）
+    var meaningItems = pickFill(log, today, rng, g, readOk, kanjiItems, MAX_MEANING, TYPE_MEANING);
+    var used0 = {};
+    meaningItems.forEach(function (it) { used0[it.key] = true; });
+    var fillItems = pickFill(log, today, rng, g, readOk, kanjiItems, MAX_FILL, TYPE_FILL, used0);
+    fillItems = meaningItems.concat(fillItems);
     var SIZE = SESSION_SIZE - kanjiItems.length - fillItems.length;
     var scale = function (n) { return Math.round(n * SIZE / SESSION_SIZE); };
     var revCand = g.order.filter(function (k) {
@@ -737,7 +796,7 @@
     partsOf: partsOf,
     INTERVALS: INTERVALS, CHECK_DAYS: CHECK_DAYS, SESSION_SIZE: SESSION_SIZE,
     TYPE_READING: TYPE_READING, TYPE_REVERSE: TYPE_REVERSE, TYPE_KANJI: TYPE_KANJI, MAX_KANJI: MAX_KANJI,
-    TYPE_FILL: TYPE_FILL, MAX_FILL: MAX_FILL, BLANK: BLANK, againPos: againPos, MAX_REVERSE: MAX_REVERSE, MAX_QUIET: MAX_QUIET, BARE_REASONS: BARE_REASONS,
+    TYPE_FILL: TYPE_FILL, MAX_FILL: MAX_FILL, TYPE_MEANING: TYPE_MEANING, MAX_MEANING: MAX_MEANING, BLANK: BLANK, againPos: againPos, MAX_REVERSE: MAX_REVERSE, MAX_QUIET: MAX_QUIET, BARE_REASONS: BARE_REASONS,
     MAX_REVIEW: MAX_REVIEW, KNOWN: KNOWN, MAX_GAMES: MAX_GAMES, gamesOn: gamesOn,
     FAST_GAME_MS: FAST_GAME_MS, fastSessions: fastSessions, countedLog: countedLog, progress: progress,
     localDate: localDate, addDays: addDays, itemKey: itemKey, kanjiOf: kanjiOf,
