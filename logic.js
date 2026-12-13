@@ -44,6 +44,16 @@
   var TYPE_MEANING = '意味';
   var MAX_MEANING = 6;
   var BLANK = '［　　］';
+  // 1日に同じ語（字）を出すのは DAY_MAX 回まで（もう一度の問題もふくむ）。こえた語は翌日にまわす
+  // （同じ問題が何度も来ると、読まずに押しやすくなるため。宿題の字もこの数まで）
+  var DAY_MAX = 3;
+  // 1日に出す新しい問題（その種類ではじめて出す語・字）は MAX_NEW_DAY 問まで。のこりは復習と正解済みの語で埋める
+  // 種類ごとの内わけは1回の配分に合わせる（単漢字8・熟語の意味4・文に合う語4・熟語の読み4）。先に決める単漢字だけで使い切らないようにするため
+  // 逆向きは、読みで正解した語を反対から聞くだけで正答率も高いので数えない
+  // 宿題の字は、はじめてでも出す（数には入れる）。ほかに出せる問題がなくて30問にならないときだけ、熟語の読みの新しい語で埋める
+  var MAX_NEW_DAY = 20;
+  var NEW_SHARE = {};
+  NEW_SHARE[TYPE_KANJI] = 8; NEW_SHARE[TYPE_MEANING] = 4; NEW_SHARE[TYPE_FILL] = 4; NEW_SHARE[TYPE_READING] = 4;
 
   function pad(n) { return (n < 10 ? '0' : '') + n; }
 
@@ -89,6 +99,50 @@
     var fast = fastSessions(log);
     return log.filter(function (r) { return !(r.sid && fast[r.sid]); });
   }
+
+  /* 今日、語（字）ごとに何回出したか（早押しの回もふくむ。もう一度の問題もふくむ） */
+  function dayCounts(log, today) {
+    var c = {};
+    log.forEach(function (r) { if (r.date === today) c[r.word] = (c[r.word] || 0) + 1; });
+    return c;
+  }
+
+
+  /* 今日はじめて出した問題の数（種類ごとに、その語・字をはじめて出した日が今日のもの）。{ 種類: 数 } */
+  function newToday(log, today) {
+    var first = {};
+    log.forEach(function (r) {
+      var t = r.type || TYPE_READING;
+      if (!NEW_SHARE[t]) return;   // 逆向きは数えない
+      var k = t + '|' + itemKey(r.word, r.reading);
+      if (!first[k] || r.date < first[k]) first[k] = r.date;
+    });
+    var n = {};
+    Object.keys(first).forEach(function (k) {
+      if (first[k] !== today) return;
+      var b = k.split('|')[0];
+      n[b] = (n[b] || 0) + 1;
+    });
+    return n;
+  }
+
+  /* 今日の出題の上限。capped(語)：今日（作っている回の分もふくめて）もう DAY_MAX 回出した語。count(語)：作っている回に入れた
+     can(種類)／use(種類)：今日あと新しい問題を出せるか／1つ使う */
+  function dayLimits(log, today) {
+    var cnt = dayCounts(log, today), used = newToday(log, today), left = {};
+    Object.keys(NEW_SHARE).forEach(function (t) { left[t] = NEW_SHARE[t] - (used[t] || 0); });
+    return {
+      capped: function (word) { return (cnt[word] || 0) >= DAY_MAX; },
+      count: function (word) { cnt[word] = (cnt[word] || 0) + 1; },
+      left: function (type) { return Math.max(0, left[type]); },
+      can: function (type) { return left[type] > 0; },
+      use: function (type) { left[type]--; }
+    };
+  }
+  var NO_LIMITS = {
+    capped: function () { return false; }, count: function () {}, left: function () { return Infinity; },
+    can: function () { return true; }, use: function () {}
+  };
 
   /* 回答の記録から、語ごとの状態を作り直す。
    * status: learning（間違えて出し直し中） / check（初回正解、確認待ち） / done（卒業）
@@ -191,11 +245,17 @@
 
   /* まちがえた問題を、同じ回のあとでもう一度出す。items：のこりもふくめた問題、idx：次に出す問題の番号。
      3〜5問あとに入れて、かわりにいちばん後ろの問題（もう一度の問題でないもの）をぬく（30問のまま）。
-     1回に5問まで。もう一度の問題をまちがえても、もう入れない。入れられないときは -1 */
+     1回に5問まで。もう一度の問題をまちがえても、もう入れない。入れられないときは -1
+     seenToday（あれば）：今日この語を出した回数（いま答えた問題もふくむ）。この回ののこりにある同じ語と合わせて
+     1日 DAY_MAX 回になるときは入れない（翌日にまわす） */
   var MAX_AGAIN = 5;
-  function againPos(items, idx, item, rng) {
+  function againPos(items, idx, item, rng, seenToday) {
     if (item.again) return -1;
     if (items.filter(function (x) { return x.again; }).length >= MAX_AGAIN) return -1;
+    if (seenToday !== undefined) {
+      var later = items.slice(idx).filter(function (x) { return x.word === item.word; }).length;
+      if (seenToday + later >= DAY_MAX) return -1;
+    }
     var pos = idx + 3 + Math.floor((rng || Math.random)() * 3);
     if (pos > items.length - 1) pos = items.length - 1;
     if (pos < idx + 2) return -1;
@@ -296,8 +356,9 @@
   }
 
   /* 今日の単漢字（最大 MAX_KANJI 問）。今日まちがえた字 → 期限が来た字 → 2週間後の確認 → まだ出していない字（宿題の字が先） → 前に正解した字（古い順） */
-  function pickKanji(questions, log, today, rng, g, readOk) {
-    var kq = kanjiQuestions(questions);
+  function pickKanji(questions, log, today, rng, g, readOk, lim) {
+    lim = lim || NO_LIMITS;
+    var kq = kanjiQuestions(questions).filter(function (q) { return !lim.capped(q.word); });
     if (!kq.length) return [];
     // 字ごとに、その字を使った語を読みで正解したことがあるか
     var okChar = {};
@@ -343,6 +404,10 @@
     var add = function (list, reason, cap) {
       list.forEach(function (q) {
         if (picks.length >= (cap || MAX_KANJI) || picks.some(function (p) { return p.q === q; })) return;
+        if (reason === '新規') {
+          if (q.source !== '宿題' && !lim.can(TYPE_KANJI)) return;   // 宿題の字は、はじめてでも出す
+          lim.use(TYPE_KANJI);
+        }
         picks.push({ q: q, reason: reason });
       });
     };
@@ -350,12 +415,15 @@
     var nf = 0;
     focus.forEach(function (f) {
       if (nf >= MAX_FOCUS || picks.length >= MAX_KANJI || picks.some(function (p) { return p.q === f.q; })) return;
+      // はじめて出す宿題の字も、新しい問題に数える（宿題の字は数をこえても出す）
+      if (!st[itemKey(f.q.word, f.q.reading)]) lim.use(TYPE_KANJI);
       picks.push({ q: f.q, reason: '宿題' }); nf++;
     });
     add(due, '復習');
     add(check, '確認');
     add(fresh.map(function (f) { return f.q; }), '新規');
     add(known, '正解済み');
+    picks.forEach(function (p) { lim.count(p.q.word); });
     return picks.map(function (p) { return makeKanjiItem(p.q, p.reason, rng, wordsWith(p.q.word, p.q.reading, g, readOk)); });
   }
 
@@ -454,9 +522,10 @@
   }
 
   /* 今日の「文に合う語」（最大 MAX_FILL 問）。今日まちがえた語 → 期限が来た語 → 2週間後の確認 → まだ出していない語（今日の単漢字や宿題の字を使う語が先） → 前に正解した語（古い順） */
-  function pickFill(log, today, rng, g, readOk, kanjiItems, max, kind, exclude) {
+  function pickFill(log, today, rng, g, readOk, kanjiItems, max, kind, exclude, lim) {
     kind = kind || TYPE_FILL;
     exclude = exclude || {};
+    lim = lim || NO_LIMITS;
     var wrongsFn = kind === TYPE_MEANING ? meaningWrongs : fillWrongs;
     var makeFn = kind === TYPE_MEANING ? makeMeaningItem : makeFillItem;
     var st = buildState(log, kind);
@@ -465,6 +534,7 @@
     var retry = [], due = [], check = [], fresh = [], known = [];
     g.order.forEach(function (k, i) {
       if (exclude[k] || !readOk[k] || g.groups[k].some(function (x) { return !!x.quiet; }) || !kanjiOf(g.groups[k][0].word).length) return;
+      if (lim.capped(g.groups[k][0].word)) return;
       var s = st[k];
       if (!s) { fresh.push({ k: k, i: i, f: kanjiOf(g.groups[k][0].word).some(function (c) { return focus[c]; }) ? 0 : 1 }); return; }
       if (s.status === 'learning' && s.last === today && !s.lastCorrect) retry.push(k);
@@ -480,10 +550,16 @@
     var add = function (list, reason, needShared) {
       list.forEach(function (k) {
         if (out.length >= max || out.some(function (x) { return x.key === k; })) return;
+        if (reason === '新規' && !lim.can(kind)) return;
+        if (lim.capped(g.groups[k][0].word)) return;
         var wr = wrongsFn(k, g, rng);
         if (!wr || (needShared && !wr.shared)) return;
         var it = makeFn(k, reason, g, rng, wr);
-        if (it) out.push(it);
+        if (it) {
+          out.push(it);
+          lim.count(it.word);
+          if (reason === '新規') lim.use(kind);
+        }
       });
     };
     add(retry, 'やりなおし');
@@ -499,6 +575,8 @@
   /* 今日の30問を作る */
   function buildSession(questions, log, today, rng) {
     rng = rng || Math.random;
+    // 今日の上限（同じ語は1日 DAY_MAX 回まで、新しい問題は1日 MAX_NEW_DAY 問まで）は、早押しの回もふくめた記録で数える
+    var lim = dayLimits(log, today);
     log = countedLog(log);
     var g = groupQuestions(questions);
     var st = buildState(log);
@@ -510,6 +588,7 @@
     // （復習の枠に入れると、苦手な語の復習でいつもうまって、確認に順番が回ってこないため）
     var retry = [], due = [], known = [], fresh = [], checkDue = [];
     g.order.forEach(function (k) {
+      if (lim.capped(g.groups[k][0].word)) return;   // 今日もう DAY_MAX 回出した語は、翌日にまわす
       var s = st[k];
       if (!s) { fresh.push(k); return; }
       if (s.status === 'learning' && s.last === today && !s.lastCorrect) retry.push(k);
@@ -548,17 +627,18 @@
       }
     });
     // 単漢字を先に決めて、のこりを語の問題にする（語の問題の配分は、のこりの問題数に合わせて小さくする）
-    var kanjiItems = pickKanji(questions, log, today, rng, g, readOk);
+    var kanjiItems = pickKanji(questions, log, today, rng, g, readOk, lim);
     // 熟語の意味 → 文に合う語（同じ語は同じ回に1つの種類だけ）
-    var meaningItems = pickFill(log, today, rng, g, readOk, kanjiItems, MAX_MEANING, TYPE_MEANING);
+    var meaningItems = pickFill(log, today, rng, g, readOk, kanjiItems, MAX_MEANING, TYPE_MEANING, null, lim);
     var used0 = {};
     meaningItems.forEach(function (it) { used0[it.key] = true; });
-    var fillItems = pickFill(log, today, rng, g, readOk, kanjiItems, MAX_FILL, TYPE_FILL, used0);
+    var fillItems = pickFill(log, today, rng, g, readOk, kanjiItems, MAX_FILL, TYPE_FILL, used0, lim);
     fillItems = meaningItems.concat(fillItems);
     var SIZE = SESSION_SIZE - kanjiItems.length - fillItems.length;
     var scale = function (n) { return Math.round(n * SIZE / SESSION_SIZE); };
     var revCand = g.order.filter(function (k) {
-      return readOk[k] && g.groups[k].some(function (q) { return q.rwrongs && q.rwrongs.length >= 3 && q.rwrongs.every(Boolean); });
+      return readOk[k] && !lim.capped(g.groups[k][0].word) &&
+        g.groups[k].some(function (q) { return q.rwrongs && q.rwrongs.length >= 3 && q.rwrongs.every(Boolean); });
     });
     var nRev = Math.min(scale(MAX_REVERSE), revCand.length);
 
@@ -572,16 +652,18 @@
       var out = [];
       for (var i = 0; i < list.length && out.length < n; i++) {
         var k = list[i];
-        if (taken[k]) continue;
+        if (taken[k] || lim.capped(g.groups[k][0].word)) continue;
         if (isQuiet(k)) { if (quietLeft <= 0) continue; quietLeft--; }
         taken[k] = true;
+        lim.count(g.groups[k][0].word);
         out.push(k);
       }
       return out;
     };
     var rev = take(due, scale(MAX_REVIEW));
     var kn = take(known, scale(KNOWN));
-    var nw = take(fresh, Math.max(0, N - rev.length - kn.length));
+    var nw = take(fresh, Math.min(lim.left(TYPE_READING), Math.max(0, N - rev.length - kn.length)));
+    nw.forEach(function () { lim.use(TYPE_READING); });
     // 新しい語が足りないときは、正解済みの残り → 復習の残り の順で埋める
     // （苦手な語の復習は MAX_REVIEW 問までにして、正解できる語を多くする。苦手な語ばかりの回にしない）
     kn = kn.concat(take(known, N - rev.length - kn.length - nw.length));
@@ -616,8 +698,9 @@
       rKnown.sort(function (a, b) { return rst[a].last < rst[b].last ? -1 : rst[a].last > rst[b].last ? 1 : 0; });
       var rPick = [];
       rDue.concat(shuffle(rFresh, rng), rKnown).forEach(function (k) {
-        if (rPick.length >= nRev) return;
+        if (rPick.length >= nRev || lim.capped(g.groups[k][0].word)) return;
         if (isQuiet(k)) { if (quietLeft <= 0) return; quietLeft--; }
+        lim.count(g.groups[k][0].word);
         rPick.push(k);
       });
       rPick.forEach(function (k) {
@@ -632,10 +715,29 @@
       });
       while (items.length < SIZE && extra.length) {
         var k2 = extra.shift();
-        if (taken[k2]) continue;
+        if (taken[k2] || lim.capped(g.groups[k2][0].word)) continue;
+        if (!st[k2] && !lim.can(TYPE_READING)) continue;
         if (isQuiet(k2)) { if (quietLeft <= 0) continue; quietLeft--; }
+        if (!st[k2]) lim.use(TYPE_READING);
+        lim.count(g.groups[k2][0].word);
         taken[k2] = true;
         items.push(makeItem(k2, st[k2] ? '正解済み' : '新規', g.groups, rng));
+      }
+    }
+    // まだ30問にならないとき（今日の上限で出せる問題が少ないとき）：正解済み → 復習 → 新しい語（1日の新しい問題の数をこえても）の順で、熟語の読みで埋める
+    if (items.length < SIZE) {
+      items.forEach(function (it) { taken[it.key] = true; });
+      var rest = known.concat(due, fresh);
+      for (var r = 0; r < rest.length && items.length < SIZE; r++) {
+        var k3 = rest[r];
+        if (taken[k3] || lim.capped(g.groups[k3][0].word)) continue;
+        if (isQuiet(k3)) { if (quietLeft <= 0) continue; quietLeft--; }
+        lim.count(g.groups[k3][0].word);
+        taken[k3] = true;
+        var s3 = st[k3];
+        var why = !s3 ? '新規' : retry.indexOf(k3) >= 0 ? 'やりなおし' : due.indexOf(k3) >= 0 ? '復習' :
+          s3.status === 'check' && s3.due <= today ? '確認' : '正解済み';
+        items.push(makeItem(k3, why, g.groups, rng));
       }
     }
     items = items.concat(kanjiItems, fillItems);
@@ -798,6 +900,7 @@
     TYPE_READING: TYPE_READING, TYPE_REVERSE: TYPE_REVERSE, TYPE_KANJI: TYPE_KANJI, MAX_KANJI: MAX_KANJI,
     TYPE_FILL: TYPE_FILL, MAX_FILL: MAX_FILL, TYPE_MEANING: TYPE_MEANING, MAX_MEANING: MAX_MEANING, BLANK: BLANK, againPos: againPos, MAX_REVERSE: MAX_REVERSE, MAX_QUIET: MAX_QUIET, BARE_REASONS: BARE_REASONS,
     MAX_REVIEW: MAX_REVIEW, KNOWN: KNOWN, MAX_GAMES: MAX_GAMES, gamesOn: gamesOn,
+    DAY_MAX: DAY_MAX, MAX_NEW_DAY: MAX_NEW_DAY, dayCounts: dayCounts, newToday: newToday,
     FAST_GAME_MS: FAST_GAME_MS, fastSessions: fastSessions, countedLog: countedLog, progress: progress,
     localDate: localDate, addDays: addDays, itemKey: itemKey, kanjiOf: kanjiOf,
     buildState: buildState, buildSession: buildSession, dayStats: dayStats,

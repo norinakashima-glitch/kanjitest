@@ -540,7 +540,10 @@
   // まちがえた問題を、同じ回の3〜5問あとにもう一度出す（30問のまま。いちばん後ろの問題をひとつぬく）
   function queueAgain(it) {
     var items = session.items;
-    var pos = L.againPos(items, session.idx, it);
+    // 1日に同じ語は L.DAY_MAX 回まで（いま答えた問題も記録に入っている）。おためしは記録しないので、この回で出した分を足す
+    var seen = (L.dayCounts(load(KEYS.log, []), session.date)[it.word] || 0) +
+      (session.demo ? session.items.slice(0, session.idx).filter(function (x) { return x.word === it.word; }).length : 0);
+    var pos = L.againPos(items, session.idx, it, null, seen);
     if (pos < 0) return;
     var copy = JSON.parse(JSON.stringify(it));
     copy.again = true;
