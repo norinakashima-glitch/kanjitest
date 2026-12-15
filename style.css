@@ -269,6 +269,7 @@ mark.target {
 .feedback .again { margin-top: 6px; color: var(--ink-soft); font-size: 1.05rem; }
 .feedback .listen { display: inline-block; margin: 2px 0 0 -6px; padding: 6px; font-size: 1rem; color: var(--ink); text-decoration: underline; text-underline-offset: 4px; }
 .feedback .meaning { margin-top: 8px; font-size: 1rem; }
+.feedback .pic { margin: 2px 0 4px; font-size: 3rem; line-height: 1.25; letter-spacing: 0.08em; font-family: "Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji", sans-serif; }
 .next { margin-top: 14px; min-height: 60px; font-size: 1.4rem; }
 
 /* ---------- ホーム ---------- */

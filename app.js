@@ -78,8 +78,18 @@
     var c = load(KEYS.questions, null);
     return c && c.items ? c.items : [];
   }
+  // 意味を表す絵文字（問題タブの「絵」の列）。単漢字は字の行、それ以外は語の行から引く
+  var PICS = null;
+  function picOf(it) {
+    if (!PICS) {
+      PICS = {};
+      questions().forEach(function (q) { if (q.pic) PICS[(q.type === L.TYPE_KANJI ? 'K|' : 'W|') + q.word] = q.pic; });
+    }
+    return PICS[(it.type === L.TYPE_KANJI ? 'K|' : 'W|') + it.word] || '';
+  }
   function refreshQuestions() {
     return api('questions').then(function (d) {
+      PICS = null;
       save(KEYS.questions, { at: new Date().toISOString(), items: d.items || [] });
       return d.items || [];
     });
@@ -428,6 +438,7 @@
       variant: it.variant || '例文',
       slen: (it.bare || it.type === L.TYPE_KANJI || it.type === L.TYPE_MEANING) ? 0 : L.sentenceLength(it.type === L.TYPE_FILL ? it.full : it.sentence),   // 語だけで出したときは 0（集計の長い・短い例文に数えない）
       pos: i + 1,               // 押したボタンの位置（上から 1〜4）
+      pic: !ch.correct && !!picOf(it),   // まちがえて、説明に絵を出した
       blocked: blockedTaps      // 早すぎて受け付けなかったタップの数
     };
     session.results.push({ reason: it.reason, correct: rec.correct });
@@ -480,6 +491,7 @@
           : it.type === L.TYPE_MEANING
           ? '<p class="answer">' + esc(it.word) + '（' + esc(it.reading) + '）は「<strong class="meaning-answer">' + esc(it.meaning) + '</strong>」</p>'
           : '<p class="answer">' + esc(it.word) + ' は「<strong>' + esc(it.reading) + '</strong>」</p>') +
+        (picOf(it) ? '<p class="pic" aria-hidden="true">' + esc(picOf(it)) + '</p>' : '') +   // まちがえたときだけ、意味を表す絵文字を出す
         (canSay ? '<button class="text-btn listen" type="button">🔈 もういちど きく</button>' : '') +
         (it.hint && !hintUsed ? '<p class="meaning">💡 ' + esc(it.hint) + '</p>' : '') +
         '<p class="again">もういちど えらんで みよう。</p>';
