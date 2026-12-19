@@ -1,5 +1,5 @@
 /* オフラインでも開けるようにする。更新したら VERSION を上げる */
-var VERSION = 'v28';
+var VERSION = 'v29';
 var SHELL = 'shell-' + VERSION;
 var FONTS = 'fonts-v1';
 var FILES = [
@@ -25,7 +25,9 @@ self.addEventListener('install', function (e) {
 
 self.addEventListener('activate', function (e) {
   e.waitUntil(caches.keys().then(function (keys) {
-    return Promise.all(keys.filter(function (k) { return k !== SHELL && k !== FONTS; })
+    // 消すのはこのアプリの古いキャッシュ（shell-… と fonts-…）だけ。
+    // 同じ norinakashima-glitch.github.io にある英語チェック（eigocheck-…）などのキャッシュは消さない
+    return Promise.all(keys.filter(function (k) { return /^(shell|fonts)-/.test(k) && k !== SHELL && k !== FONTS; })
       .map(function (k) { return caches.delete(k); }));
   }).then(function () { return self.clients.claim(); }));
 });
