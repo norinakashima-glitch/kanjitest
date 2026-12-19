@@ -264,7 +264,8 @@ function readQuestions_() {
       kanji: get(r, '字'),
       grade: get(r, '学年'),
       subject: get(r, '教科'),
-      source: get(r, '出典')
+      source: get(r, '出典'),
+      added: get(r, '追加日')   // 宿題の字は、この日から3日正解するまで毎回出す（2026-12-19〜）
     };
     if (!q.id || !q.word || !q.reading || !q.sentence) return;
     if (q.wrongs.some(function (w) { return !w; })) return;

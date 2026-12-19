@@ -372,16 +372,19 @@
       (okDays[k] = okDays[k] || {})[r.date] = true;
       if (r.date === today) okToday[k] = true;
     });
-    var nDays = function (k) { return okDays[k] ? Object.keys(okDays[k]).length : 0; };
+    // 宿題の字は、問題タブの「追加日」から数える（前から出していた字をあとで宿題にしたとき、前の正解は数えない）
+    var nDays = function (k, from) {
+      return okDays[k] ? Object.keys(okDays[k]).filter(function (d) { return !from || d >= from; }).length : 0;
+    };
     var focus = [];
     kq.forEach(function (q, i) {
       var k = itemKey(q.word, q.reading);
-      if (q.source === '宿題' && nDays(k) < FOCUS_DAYS) focus.push({ q: q, i: i });
+      if (q.source === '宿題' && nDays(k, q.added) < FOCUS_DAYS) focus.push({ q: q, i: i });
     });
     focus = shuffle(focus, rng).sort(function (a, b) {
       var ka = itemKey(a.q.word, a.q.reading), kb = itemKey(b.q.word, b.q.reading);
       var la = st[ka] ? st[ka].last : '', lb = st[kb] ? st[kb].last : '';
-      return ((okToday[ka] ? 1 : 0) - (okToday[kb] ? 1 : 0)) || (la < lb ? -1 : la > lb ? 1 : 0) || (nDays(ka) - nDays(kb));
+      return ((okToday[ka] ? 1 : 0) - (okToday[kb] ? 1 : 0)) || (la < lb ? -1 : la > lb ? 1 : 0) || (nDays(ka, a.q.added) - nDays(kb, b.q.added));
     });
     var retry = [], due = [], check = [], fresh = [], known = [];
     kq.forEach(function (q, i) {
