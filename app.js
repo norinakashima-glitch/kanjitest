@@ -374,6 +374,8 @@
         ? '<div class="qstage"><p class="ask">' + (it.reading.indexOf('（') >= 0 ? 'この 字の よみは？' : 'この 字の いみは？') + '</p><p class="bare-word single-kanji">' + esc(it.word) + '</p></div>'
         : it.type === L.TYPE_MEANING
         ? '<div class="qstage"><p class="ask">この ことばの いみは？</p><p class="bare-word">' + esc(it.word) + '</p></div>'
+        : it.type === L.TYPE_ENGLISH
+        ? '<div class="qstage"><p class="ask">にほんごで いうと どれ？</p><p class="bare-word en-word" lang="en">' + esc(it.prompt) + '</p></div>'
         : it.bare
         ? '<div class="qstage"><p class="ask">なんて よむ？</p><p class="bare-word">' + esc(it.word) + '</p></div>'
         : '<div class="qstage"><p class="sentence">' + L.sentenceHtml(it.sentence, it.type === L.TYPE_REVERSE ? it.reading : it.word) + '</p></div>') +
@@ -436,7 +438,7 @@
       reason: it.reason,
       source: it.source || '',
       variant: it.variant || '例文',
-      slen: (it.bare || it.type === L.TYPE_KANJI || it.type === L.TYPE_MEANING) ? 0 : L.sentenceLength(it.type === L.TYPE_FILL ? it.full : it.sentence),   // 語だけで出したときは 0（集計の長い・短い例文に数えない）
+      slen: (it.bare || it.type === L.TYPE_KANJI || it.type === L.TYPE_MEANING || it.type === L.TYPE_ENGLISH) ? 0 : L.sentenceLength(it.type === L.TYPE_FILL ? it.full : it.sentence),   // 語だけで出したときは 0（集計の長い・短い例文に数えない）
       pos: i + 1,               // 押したボタンの位置（上から 1〜4）
       pic: !ch.correct && !!picOf(it),   // まちがえて、説明に絵を出した
       blocked: blockedTaps      // 早すぎて受け付けなかったタップの数
@@ -490,6 +492,8 @@
           ? '<p class="answer">こたえは <strong class="kanji-answer">' + esc(it.word) + '</strong>（' + esc(it.reading) + '）</p>'
           : it.type === L.TYPE_MEANING
           ? '<p class="answer">' + esc(it.word) + '（' + esc(it.reading) + '）は「<strong class="meaning-answer">' + esc(it.meaning) + '</strong>」</p>'
+          : it.type === L.TYPE_ENGLISH
+          ? '<p class="answer"><span lang="en">' + esc(it.prompt) + '</span> は <strong class="kanji-answer">' + esc(it.word) + '</strong>（' + esc(it.reading) + '）</p>'
           : '<p class="answer">' + esc(it.word) + ' は「<strong>' + esc(it.reading) + '</strong>」</p>') +
         (picOf(it) ? '<p class="pic" aria-hidden="true">' + esc(picOf(it)) + '</p>' : '') +   // まちがえたときだけ、意味を表す絵文字を出す
         (canSay ? '<button class="text-btn listen" type="button">🔈 もういちど きく</button>' : '') +
@@ -498,7 +502,7 @@
       var box = app.querySelector('.choices');
       box.parentNode.insertBefore(fb, box);
       if (canSay) {
-        var sayText = it.type === L.TYPE_REVERSE || it.type === L.TYPE_FILL || it.type === L.TYPE_MEANING ? it.reading : it.reading.split('（')[0];
+        var sayText = it.type === L.TYPE_REVERSE || it.type === L.TYPE_FILL || it.type === L.TYPE_MEANING || it.type === L.TYPE_ENGLISH ? it.reading : it.reading.split('（')[0];
         setTimeout(function () { V.say(sayText); }, 300);   // まちがいの音と重ならないように少し待つ
         fb.querySelector('.listen').addEventListener('click', function () { V.say(sayText, { rate: 0.7 }); });
       }
@@ -509,7 +513,7 @@
 
   // 選択肢のボタンの見た目：漢字の語は大きく、意味の文は小さく左よせ
   function choiceClass(it) {
-    if (it.type === L.TYPE_REVERSE || it.type === L.TYPE_FILL) return ' kanji-choice';
+    if (it.type === L.TYPE_REVERSE || it.type === L.TYPE_FILL || it.type === L.TYPE_ENGLISH) return ' kanji-choice';
     if (it.type === L.TYPE_MEANING) return ' meaning-choice';
     return '';
   }
@@ -537,7 +541,7 @@
           done = true;
           b.classList.add('is-correct');
           box.querySelectorAll('.choice').forEach(function (x) { x.disabled = true; });
-          app.querySelector('.praise').textContent = 'そう！ ' + it.word + (it.type === L.TYPE_KANJI || it.type === L.TYPE_FILL || it.type === L.TYPE_MEANING ? '' : ' は「' + it.reading + '」');
+          app.querySelector('.praise').textContent = 'そう！ ' + it.word + (it.type === L.TYPE_KANJI || it.type === L.TYPE_FILL || it.type === L.TYPE_MEANING || it.type === L.TYPE_ENGLISH ? '' : ' は「' + it.reading + '」');
           S.play('soft');
           setTimeout(next, 1100);
         } else {
@@ -575,7 +579,7 @@
     if (!stage) return;
     var ps = L.partsOf(it.word, window.KANJI_PARTS, window.KANJI_G12);
     stage.style.minHeight = stage.offsetHeight + 'px';   // 選択肢の場所がずれないように
-    if (it.bare || it.type === L.TYPE_FILL || it.type === L.TYPE_MEANING) app.querySelector('.quiz').classList.add('card-long');   // 文も出すので、かけ声を少し下に出す
+    if (it.bare || it.type === L.TYPE_FILL || it.type === L.TYPE_MEANING || it.type === L.TYPE_ENGLISH) app.querySelector('.quiz').classList.add('card-long');   // 文も出すので、かけ声を少し下に出す
     stage.innerHTML =
       '<div class="card">' +
       (it.type === L.TYPE_KANJI
@@ -593,7 +597,7 @@
           }).join('<i>＋</i>') + '</p>';
       }).join('') +
       (it.bare ? '<p class="card-sentence">' + L.sentenceHtml(it.sentence, it.word) + '</p>' : '') +
-      ((it.type === L.TYPE_FILL || it.type === L.TYPE_MEANING) && it.full ? '<p class="card-sentence">' + L.sentenceHtml(it.full, it.word) + '</p>' : '') +
+      ((it.type === L.TYPE_FILL || it.type === L.TYPE_MEANING || it.type === L.TYPE_ENGLISH) && it.full ? '<p class="card-sentence">' + L.sentenceHtml(it.full, it.word) + '</p>' : '') +
       '</div>';
   }
 

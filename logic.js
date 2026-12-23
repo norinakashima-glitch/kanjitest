@@ -43,6 +43,11 @@
   // 熟語の意味：語を見て、意味（問題タブのヒントの文）を4つから選ぶ。読みで正解したことがある語だけ。文に合う語の前の段階
   var TYPE_MEANING = '意味';
   var MAX_MEANING = 6;
+  // 英語から選ぶ：英語の意味（問題タブの「英語」）を見て、日本語の語を4つから選ぶ。読みで正解したことがある語だけ（2026-12-23〜）
+  // 英語で知っていることばに、日本語の熟語をつなぐ。1回に最大3問（読み・逆向きの6問から回す）。日記の語を先に出す
+  // 選択肢の語にはふりがなを付けない（字を読んで意味とつなぐ）。英語の意味がかさなる語は誤答にしない
+  var TYPE_ENGLISH = '英語';
+  var MAX_ENGLISH = 3;
   var BLANK = '［　　］';
   // 1日に同じ語（字）を出すのは DAY_MAX 回まで（もう一度の問題もふくむ）。こえた語は翌日にまわす
   // （同じ問題が何度も来ると、読まずに押しやすくなるため。宿題の字もこの数まで）
@@ -51,9 +56,10 @@
   // 種類ごとの内わけは1回の配分に合わせる（単漢字8・熟語の意味4・文に合う語4・熟語の読み4）。先に決める単漢字だけで使い切らないようにするため
   // 逆向きは、読みで正解した語を反対から聞くだけで正答率も高いので数えない
   // 宿題の字は、はじめてでも出す（数には入れる）。ほかに出せる問題がなくて30問にならないときだけ、熟語の読みの新しい語で埋める
-  var MAX_NEW_DAY = 20;
+  // 2026-12-23 から英語から選ぶ問題の3をたして23
+  var MAX_NEW_DAY = 23;
   var NEW_SHARE = {};
-  NEW_SHARE[TYPE_KANJI] = 8; NEW_SHARE[TYPE_MEANING] = 4; NEW_SHARE[TYPE_FILL] = 4; NEW_SHARE[TYPE_READING] = 4;
+  NEW_SHARE[TYPE_KANJI] = 8; NEW_SHARE[TYPE_MEANING] = 4; NEW_SHARE[TYPE_FILL] = 4; NEW_SHARE[TYPE_READING] = 4; NEW_SHARE[TYPE_ENGLISH] = 3;
 
   function pad(n) { return (n < 10 ? '0' : '') + n; }
 
@@ -232,7 +238,7 @@
       if (a[i].type !== TYPE_KANJI) continue;
       for (var j = 0; j < i; j++) {
         var hit = a[j].type !== TYPE_KANJI && (a[j].word.indexOf(a[i].word) >= 0 ||
-          (a[j].type === TYPE_FILL && a[j].choices.some(function (c) { return c.text.indexOf(a[i].word) >= 0; })));
+          ((a[j].type === TYPE_FILL || a[j].type === TYPE_ENGLISH) && a[j].choices.some(function (c) { return c.text.indexOf(a[i].word) >= 0; })));
         if (hit) {
           var it = a.splice(i, 1)[0];
           a.splice(j, 0, it);
@@ -524,13 +530,100 @@
     return out;
   }
 
+  // 英語の意味の、くらべるための語（小文字。to や the などはのぞく）
+  var EN_STOP = { to: 1, a: 1, an: 1, the: 1, of: 1, and: 1, or: 1, for: 1, 'in': 1, on: 1, at: 1, with: 1, by: 1, be: 1,
+    is: 1, it: 1, one: 1, some: 1, something: 1, someone: 1, thing: 1, things: 1, way: 1, 'do': 1, up: 1, out: 1, off: 1 };
+  function enTokens(en) {
+    var out = {};
+    String(en || '').toLowerCase().split(/[^a-z]+/).forEach(function (t) {
+      if (!t || EN_STOP[t]) return;
+      out[t.replace(/(ies)$/, 'y').replace(/(es|s)$/, '')] = true;
+    });
+    return out;
+  }
+  // 意味の近い英語（どちらを選んでも正解に見えるので、たがいの誤答にしない）
+  var EN_SYN = [
+    ['practice', 'practise', 'training', 'drill', 'rehearse', 'exercise'],
+    ['go', 'depart', 'departure', 'leave'],
+    ['feeling', 'mood', 'emotion'],
+    ['beginning', 'begin', 'start', 'first'],
+    ['end', 'last', 'finish'],
+    ['eat', 'meal', 'food'],
+    ['trip', 'travel', 'tour', 'journey'],
+    ['see', 'look', 'watch', 'view'],
+    ['place', 'spot', 'location', 'venue', 'site'],
+    ['result', 'outcome', 'effect'],
+    ['picture', 'photo', 'drawing', 'painting']
+  ];
+  var EN_SYN_ID = {};
+  EN_SYN.forEach(function (grp, i) { grp.forEach(function (w) { Object.keys(enTokens(w)).forEach(function (t) { EN_SYN_ID[t] = i; }); }); });
+  function enClose(a, b) {
+    return a === b || (Math.min(a.length, b.length) >= 4 && (a.indexOf(b) === 0 || b.indexOf(a) === 0)) ||
+      (EN_SYN_ID[a] !== undefined && EN_SYN_ID[a] === EN_SYN_ID[b]);
+  }
+  function enGroup(qs) {
+    var out = {};
+    qs.forEach(function (q) { var t = enTokens(q.en); Object.keys(t).forEach(function (x) { out[x] = true; }); });
+    return out;
+  }
+
+  // 英語から選ぶ問題の誤答：ほかの語。同じ字を使う語（結果なら結論・効果）を先に使う。
+  // 英語の意味がかさなる語（気持ちと気分など）と、どちらかがもう一方をふくむ語は使わない
+  function englishWrongs(k, g, rng) {
+    var w = g.groups[k][0].word, cs = kanjiOf(w), mine = enGroup(g.groups[k]);
+    if (!Object.keys(mine).length) return null;
+    var ok = function (k2) {
+      var qs2 = g.groups[k2], w2 = qs2[0].word;
+      if (k2 === k || w2 === w || w2.indexOf(w) >= 0 || w.indexOf(w2) >= 0 || !kanjiOf(w2).length) return false;
+      if (qs2.some(function (x) { return !!x.quiet; })) return false;
+      var t2 = Object.keys(enGroup(qs2));
+      if (!t2.length) return false;
+      // 同じ語、片方がもう片方の頭の部分（begin と beginning など、4字以上）、意味の近い語なら、意味がかさなるとみる
+      return !t2.some(function (t) {
+        return Object.keys(mine).some(function (m) { return enClose(t, m); });
+      });
+    };
+    var same = shuffle(g.order.filter(function (k2) {
+      return ok(k2) && kanjiOf(g.groups[k2][0].word).some(function (c) { return cs.indexOf(c) >= 0; });
+    }), rng);
+    var out = [], seen = {};
+    seen[w] = true;
+    same.forEach(function (k2) { var t = g.groups[k2][0].word; if (out.length < 3 && !seen[t]) { seen[t] = true; out.push(t); } });
+    var shared = out.length;
+    if (out.length < 3) {
+      shuffle(g.order.filter(ok), rng).forEach(function (k2) { var t = g.groups[k2][0].word; if (out.length < 3 && !seen[t]) { seen[t] = true; out.push(t); } });
+    }
+    if (out.length !== 3) return null;
+    out.shared = shared;
+    return out;
+  }
+
+  /* 英語から選ぶ問題の1問。日記の行に英語があれば、その英語を出す（本人が日記で使った英語） */
+  function makeEnglishItem(k, reason, g, rng, wrongs) {
+    var qs = g.groups[k].filter(function (q) { return q.en; });
+    if (!qs.length) return null;
+    var diary = qs.filter(function (q) { return q.source === '日記'; });
+    var q = diary.length ? diary[Math.floor(rng() * diary.length)] : qs[Math.floor(rng() * qs.length)];
+    var v = pickVariant(q, reason === '新規' ? '' : reason, rng, true);
+    var text = String(v.text);
+    var full = text.indexOf('［' + q.word + '］') >= 0 ? text : text.replace(q.word, '［' + q.word + '］');
+    var choices = [{ text: q.word, correct: true, type: '' }].concat(wrongs.map(function (w) { return { text: w, correct: false, type: '' }; }));
+    return {
+      qid: q.id, key: k, word: q.word, reading: q.reading, type: TYPE_ENGLISH,
+      sentence: '', full: full.indexOf('［' + q.word + '］') >= 0 ? full : '', prompt: String(q.en), variant: '英語', bare: false,
+      choices: shuffle(choices, rng), hint: '', source: q.source || '', reason: reason,
+      grade: Number(q.grade) || 9, quiet: false, en: String(q.en)
+    };
+  }
+
   /* 今日の「文に合う語」（最大 MAX_FILL 問）。今日まちがえた語 → 期限が来た語 → 2週間後の確認 → まだ出していない語（今日の単漢字や宿題の字を使う語が先） → 前に正解した語（古い順） */
   function pickFill(log, today, rng, g, readOk, kanjiItems, max, kind, exclude, lim) {
     kind = kind || TYPE_FILL;
     exclude = exclude || {};
     lim = lim || NO_LIMITS;
-    var wrongsFn = kind === TYPE_MEANING ? meaningWrongs : fillWrongs;
-    var makeFn = kind === TYPE_MEANING ? makeMeaningItem : makeFillItem;
+    var wrongsFn = kind === TYPE_MEANING ? meaningWrongs : kind === TYPE_ENGLISH ? englishWrongs : fillWrongs;
+    var makeFn = kind === TYPE_MEANING ? makeMeaningItem : kind === TYPE_ENGLISH ? makeEnglishItem : makeFillItem;
+    var isDiary = function (k) { return g.groups[k].some(function (q) { return q.source === '日記'; }) ? 0 : 1; };
     var st = buildState(log, kind);
     var focus = {};
     kanjiItems.forEach(function (it) { focus[it.word] = true; });
@@ -538,8 +631,14 @@
     g.order.forEach(function (k, i) {
       if (exclude[k] || !readOk[k] || g.groups[k].some(function (x) { return !!x.quiet; }) || !kanjiOf(g.groups[k][0].word).length) return;
       if (lim.capped(g.groups[k][0].word)) return;
+      if (kind === TYPE_ENGLISH && !enOf(g.groups[k])) return;
       var s = st[k];
-      if (!s) { fresh.push({ k: k, i: i, f: kanjiOf(g.groups[k][0].word).some(function (c) { return focus[c]; }) ? 0 : 1 }); return; }
+      if (!s) {
+        var f = kanjiOf(g.groups[k][0].word).some(function (c) { return focus[c]; }) ? 0 : 1;
+        if (kind === TYPE_ENGLISH) f = isDiary(k) * 2 + f;   // 英語から選ぶ問題は、日記の語を先に
+        fresh.push({ k: k, i: i, f: f });
+        return;
+      }
       if (s.status === 'learning' && s.last === today && !s.lastCorrect) retry.push(k);
       else if (s.status === 'learning' && s.due <= today) due.push(k);
       else if (s.status === 'check' && s.due <= today) check.push(k);
@@ -569,6 +668,12 @@
     add(due, '復習');
     add(check, '確認');
     // まだ出していない語は、同じ字を使うほかの語がある語を先に（同じ字の語の使い分けが、この問題のねらい）
+    if (kind === TYPE_ENGLISH) {
+      // 英語から選ぶ問題は、日記の語を先に（同じ字の語がなくても）
+      var fd = fresh.filter(function (f) { return f.f < 2; }).map(function (f) { return f.k; });
+      add(fd, '新規', true);
+      add(fd, '新規');
+    }
     add(fresh.map(function (f) { return f.k; }), '新規', true);
     add(fresh.map(function (f) { return f.k; }), '新規');
     add(known, '正解済み');
@@ -632,11 +737,25 @@
     // 単漢字を先に決めて、のこりを語の問題にする（語の問題の配分は、のこりの問題数に合わせて小さくする）
     var kanjiItems = pickKanji(questions, log, today, rng, g, readOk, lim);
     // 熟語の意味 → 文に合う語（同じ語は同じ回に1つの種類だけ）
-    var meaningItems = pickFill(log, today, rng, g, readOk, kanjiItems, MAX_MEANING, TYPE_MEANING, null, lim);
+    // 文に合う語・英語から選ぶ問題で今日まちがえた語は、その種類のやりなおしに回す（先に決める熟語の意味で使わない）
+    var retryKeys = function (kind) {
+      var rs = buildState(log, kind), o = {};
+      Object.keys(rs).forEach(function (k) { var s = rs[k]; if (s.status === 'learning' && s.last === today && !s.lastCorrect) o[k] = true; });
+      return o;
+    };
+    var fillRetry = retryKeys(TYPE_FILL), engRetry = retryKeys(TYPE_ENGLISH);
+    var ex0 = {};
+    Object.keys(fillRetry).concat(Object.keys(engRetry)).forEach(function (k) { ex0[k] = true; });
+    var meaningItems = pickFill(log, today, rng, g, readOk, kanjiItems, MAX_MEANING, TYPE_MEANING, ex0, lim);
     var used0 = {};
     meaningItems.forEach(function (it) { used0[it.key] = true; });
+    Object.keys(engRetry).forEach(function (k) { if (!fillRetry[k]) used0[k] = true; });
     var fillItems = pickFill(log, today, rng, g, readOk, kanjiItems, MAX_FILL, TYPE_FILL, used0, lim);
-    fillItems = meaningItems.concat(fillItems);
+    Object.keys(engRetry).forEach(function (k) { if (!fillRetry[k]) delete used0[k]; });
+    fillItems.forEach(function (it) { used0[it.key] = true; });
+    // 英語から選ぶ（読み・逆向きの6問から回す。同じ語は同じ回に1つの種類だけ）
+    var englishItems = pickFill(log, today, rng, g, readOk, kanjiItems, MAX_ENGLISH, TYPE_ENGLISH, used0, lim);
+    fillItems = meaningItems.concat(fillItems, englishItems);
     var SIZE = SESSION_SIZE - kanjiItems.length - fillItems.length;
     var scale = function (n) { return Math.round(n * SIZE / SESSION_SIZE); };
     var revCand = g.order.filter(function (k) {
@@ -663,9 +782,12 @@
       }
       return out;
     };
-    var rev = take(due, scale(MAX_REVIEW));
-    var kn = take(known, scale(KNOWN));
-    var nw = take(fresh, Math.min(lim.left(TYPE_READING), Math.max(0, N - rev.length - kn.length)));
+    // 新しい語が出せるときは、1回に1問は新しい語の枠を空けておく（読みの枠が少ないときに、復習だけでうまらないように。
+    // 新しい語を読みで正解しないと、意味・文・英語の問題にも出せないため）
+    var canNew = lim.can(TYPE_READING) && fresh.some(function (k) { return !lim.capped(g.groups[k][0].word); }) ? 1 : 0;
+    var rev = take(due, Math.min(scale(MAX_REVIEW), Math.max(0, N - canNew)));
+    var kn = take(known, Math.min(scale(KNOWN), Math.max(0, N - canNew - rev.length)));
+    var nw = take(fresh, Math.min(lim.left(TYPE_READING), Math.max(canNew, N - rev.length - kn.length)));
     nw.forEach(function () { lim.use(TYPE_READING); });
     // 新しい語が足りないときは、正解済みの残り → 復習の残り の順で埋める
     // （苦手な語の復習は MAX_REVIEW 問までにして、正解できる語を多くする。苦手な語ばかりの回にしない）
@@ -901,7 +1023,8 @@
     partsOf: partsOf,
     INTERVALS: INTERVALS, CHECK_DAYS: CHECK_DAYS, SESSION_SIZE: SESSION_SIZE,
     TYPE_READING: TYPE_READING, TYPE_REVERSE: TYPE_REVERSE, TYPE_KANJI: TYPE_KANJI, MAX_KANJI: MAX_KANJI,
-    TYPE_FILL: TYPE_FILL, MAX_FILL: MAX_FILL, TYPE_MEANING: TYPE_MEANING, MAX_MEANING: MAX_MEANING, BLANK: BLANK, againPos: againPos, MAX_REVERSE: MAX_REVERSE, MAX_QUIET: MAX_QUIET, BARE_REASONS: BARE_REASONS,
+    TYPE_FILL: TYPE_FILL, MAX_FILL: MAX_FILL, TYPE_MEANING: TYPE_MEANING, MAX_MEANING: MAX_MEANING,
+    TYPE_ENGLISH: TYPE_ENGLISH, MAX_ENGLISH: MAX_ENGLISH, enTokens: enTokens, BLANK: BLANK, againPos: againPos, MAX_REVERSE: MAX_REVERSE, MAX_QUIET: MAX_QUIET, BARE_REASONS: BARE_REASONS,
     MAX_REVIEW: MAX_REVIEW, KNOWN: KNOWN, MAX_GAMES: MAX_GAMES, gamesOn: gamesOn,
     DAY_MAX: DAY_MAX, MAX_NEW_DAY: MAX_NEW_DAY, dayCounts: dayCounts, newToday: newToday,
     FAST_GAME_MS: FAST_GAME_MS, fastSessions: fastSessions, countedLog: countedLog, progress: progress,
