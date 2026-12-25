@@ -14,9 +14,6 @@
     demoDevice: 'kt_demo_device',
     reconciled: 'kt_reconciled'
   };
-  // デモ（demo.html）：サンプルの問題で動かす。端末の保存は別の名前にして、本番の記録にはさわらない。どこにも送らない
-  var DEMO = window.KT_DEMO || null;
-  if (DEMO) Object.keys(KEYS).forEach(function (k) { KEYS[k] = 'demo_' + KEYS[k]; });
   var PRAISE = ['せいかい！', 'いいね！', 'ナイス！', 'そのとおり！', 'やったね！'];
   var app = document.getElementById('app');
   var screen = '';
@@ -39,9 +36,8 @@
     return 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
   }
   // おためし専用の端末（親のスマホやPC）。答えても記録しない
-  function isDemoDevice() { return !!DEMO || load(KEYS.demoDevice, false) === true; }
+  function isDemoDevice() { return load(KEYS.demoDevice, false) === true; }
   function getConfig() {
-    if (DEMO) return { url: 'demo', key: 'demo' };
     var c = load(KEYS.config, null);
     return c && c.url && c.key ? c : null;
   }
@@ -63,12 +59,6 @@
 
   /* ---------- つうしん ---------- */
   function api(action, extra, timeoutMs) {
-    if (DEMO) {
-      if (action === 'questions') return Promise.resolve({ ok: true, items: DEMO.items });
-      if (action === 'history') return Promise.resolve({ ok: true, rows: DEMO.history() });
-      if (action === 'log') return Promise.resolve({ ok: true, ids: ((extra && extra.rows) || []).map(function (r) { return r.id; }) });
-      return Promise.resolve({ ok: true, count: DEMO.items.length });
-    }
     var cfg = getConfig();
     if (!cfg) return Promise.reject(new Error('no-config'));
     var body = Object.assign({ key: cfg.key, action: action }, extra || {});
@@ -161,7 +151,7 @@
   }
 
   function demoBanner(canStop) {
-    return '<div class="demo-banner" role="note"><span>' + (DEMO ? 'デモ：サンプルの問題です（きろくしません）' : 'おためし中：きろくしません') + '</span>' +
+    return '<div class="demo-banner" role="note"><span>おためし中：きろくしません</span>' +
       (canStop ? '<button class="text-btn" data-act="stop-demo">やめる</button>' : '') + '</div>';
   }
 
